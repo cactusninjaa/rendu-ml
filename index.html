@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Neural Recognition</title>
+    <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web/dist/ort.min.js"></script>
+    <style>
+      body {
+        font-family: Arial, Helvetica, sans-serif;
+        background: #f5f5f5;
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        height: 100vh;
+      }
+
+      .container {
+        background: white;
+        padding: 30px;
+        border-radius: 15px;
+        box-shadow: 0 0 15px rgba(0, 0, 0, 0.2);
+        text-align: center;
+        width: 350px;
+      }
+
+      h1 {
+        color: #333;
+        margin-bottom: 10px;
+      }
+
+      canvas {
+        border: 2px solid #444;
+        border-radius: 10px;
+        background: white;
+        cursor: crosshair;
+        margin-bottom: 15px;
+      }
+
+      button {
+        padding: 10px 15px;
+        border: none;
+        background: #4e73df;
+        color: white;
+        border-radius: 8px;
+        margin: 5px;
+        cursor: pointer;
+        font-size: 14px;
+      }
+      button:hover {
+        background: #2e59d9;
+      }
+
+      #result-box {
+        margin-top: 20px;
+        background: #eee;
+        padding: 15px;
+        border-radius: 10px;
+        font-size: 20px;
+        font-weight: bold;
+        color: #222;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="container">
+      <h1>Guess the numbeerrrrrr</h1>
+      <p>Draw a number (between 0 and 9) in the canvas above</p>
+      <p id="info-text"></p>
+
+      <canvas id="canvas" width="280" height="280"></canvas><br />
+
+      <button id="clearBtn" onclick="clearCanvas()">Clear</button>
+      <button id="predictBtn" onclick="predict()">Prédire</button>
+
+      <!-- résultat ici -->
+      <div id="result-box">Résultat : <span id="result">?</span></div>
+    </div>
+    <script>
+      let isDrawing = false;
+      let session = null;
+
+      function initCanvas() {
+        canvas = document.getElementById("canvas");
+        ctx = canvas.getContext("2d");
+
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+        ctx.strokeStyle = "#fff";
+        ctx.lineWidth = 15;
+        ctx.fillStyle = "#000";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        canvas.addEventListener("mousedown", startDrawing);
+        canvas.addEventListener("mousemove", draw);
+        canvas.addEventListener("mouseup", stopDrawing);
+        canvas.addEventListener("mouseout", stopDrawing);
+        canvas.addEventListener("touchstart", handleTouch);
+        canvas.addEventListener("touchmove", handleTouch);
+        canvas.addEventListener("touchend", stopDrawing);
+      }
+
+      function startDrawing(e) {
+        isDrawing = true;
+        draw(e);
+      }
+
+      function draw(e) {
+        if (!isDrawing) return;
+
+        const rect = canvas.getBoundingClientRect();
+        const x = e.clientX - rect.left;
+        const y = e.clientY - rect.top;
+
+        ctx.lineTo(x, y);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+      }
+
+      function stopDrawing() {
+        if (!isDrawing) return;
+        isDrawing = false;
+        ctx.beginPath();
+      }
+
+      function clearCanvas() {
+        ctx.fillStyle = "#000";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+      }
+
+      function handleTouch(e) {
+        e.preventDefault();
+        const touch = e.touches[0];
+        const mouseEvent = new MouseEvent(
+          e.type === "touchstart"
+            ? "mousedown"
+            : e.type === "touchmove"
+            ? "mousemove"
+            : "mouseup",
+          {
+            clientX: touch.clientX,
+            clientY: touch.clientY,
+          }
+        );
+        canvas.dispatchEvent(mouseEvent);
+      }
+
+      const changeBox = (type, content) => {
+        const boxText = document.getElementById("info-text");
+        console.log(boxText);
+        if (content) {
+          boxText.textContent = content;
+        }
+      };
+
+      const processImage = () => {
+        const tempCanvas = document.createElement("canvas");
+        tempCanvas.width = 28;
+        tempCanvas.height = 28;
+        const tempCtx = tempCanvas.getContext("2d");
+
+        tempCtx.fillStyle = "#000";
+        tempCtx.fillRect(0, 0, 28, 28);
+        tempCtx.imageSmoothingEnabled = true;
+        tempCtx.drawImage(canvas, 0, 0, 28, 28);
+
+        const imageData = tempCtx.getImageData(0, 0, 28, 28);
+        const data = imageData.data;
+        const input = new Float32Array(28 * 28);
+
+        for (let i = 0; i < 28 * 28; i++) {
+          const pixelIndex = i * 4;
+          const grayscale =
+            0.299 * data[pixelIndex] +
+            0.587 * data[pixelIndex + 1] +
+            0.114 * data[pixelIndex + 2];
+          input[i] = grayscale / 255.0;
+        }
+
+        return input;
+      };
+
+      const predict = async () => {
+        try {
+          const inputData = processImage();
+          const inputTensor = new ort.Tensor(
+            "float32",
+            inputData,
+            [1, 1, 28, 28]
+          );
+          const results = await session.run({ x: inputTensor });
+          const result = results.linear_2.cpuData.indexOf(
+            Math.max(...results.linear_2.cpuData)
+          );
+          clearCanvas();
+          document.getElementById("result").textContent = result;
+        } catch (error) {
+          console.error("Erreur de prédiction:", error);
+        }
+      };
+
+      async function loadModel() {
+        try {
+          session = await ort.InferenceSession.create("./model.onnx");
+          document.getElementById("predictBtn").disabled = false;
+          changeBox("success", "Model loaded");
+          console.log("Model loaded");
+        } catch (e) {
+          changeBox("error", "Error while loading");
+          console.log("Error while loading");
+        }
+      }
+
+      window.onload = function () {
+        initCanvas();
+        loadModel();
+      };
+    </script>
+  </body>
+</html>
